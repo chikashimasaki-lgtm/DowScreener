@@ -341,3 +341,18 @@ function claspJpxHist(url) {
     }));
   } finally { if (id) { try { Drive.Files.remove(id); } catch (e) { /* 掃除失敗は無視 */ } } }
 }
+
+// 診断用（読み取り専用）: JPXの過去推移表（mtsk.xls／mtcurrent_hist.xlsx）から二市場合計の [日付, 売残(百万円), 買残(百万円)] を返す。
+// 列は mtsk の「合計」売残金額＝10列目・買残金額＝12列目（0始まり）。mtcurrent_hist は列がずれるので col を指定する。
+function claspJpxHistRows(url, sellCol, buyCol) {
+  const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' } });   // 共通外:診断用の一回きりの取得（リトライ不要）
+  if (res.getResponseCode() !== 200) throw new Error('HTTP ' + res.getResponseCode());
+  const blob = res.getBlob().setName('__tmp_jpx_hist');
+  let id = null;
+  try {
+    id = Drive.Files.create({ name: '__tmp_jpx_hist', mimeType: 'application/vnd.google-apps.spreadsheet' }, blob, { supportsAllDrives: true }).id;
+    const v = SpreadsheetApp.openById(id).getSheets()[0].getDataRange().getDisplayValues();
+    const n = x => Number(String(x).replace(/[,\s]/g, ''));
+    return JSON.stringify(v.filter(r => /^20\d\d[\/-]\d{1,2}[\/-]\d{1,2}$/.test(String(r[0]).trim()) && isFinite(n(r[sellCol])) && isFinite(n(r[buyCol]))).map(r => [String(r[0]).trim(), n(r[sellCol]), n(r[buyCol])]));
+  } finally { if (id) { try { Drive.Files.remove(id); } catch (e) { /* 掃除失敗は無視 */ } } }
+}
