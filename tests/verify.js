@@ -67,7 +67,7 @@ const EXPORTS = [
   'tickSize_', 'roundToTick_', 'priceLimit_', 'dowSwings_', 'pullbackLow_', 'buildOrderPlan_',
   'planRow_', 'PLAN_HEADERS_', 'planTargets_', 'toNum_', 'topPicks_', 'briefingRows_', 'planSummary_',
   'planMailLine_', 'webPlanRows_', 'ifdocoExpiry_', 'IFDOCO_MAX_DAYS_', 'SAKATA_PROFIT_LABEL_', 'codeLinkRichText_', 'tvChartUrl_',
-  'scanCanContinue_', 'companyKey_', 'bloombergMention_', 'bloombergParse_', 'ensureBloombergTrigger_', 'updateReutersNews', 'updateBloombergNews', 'applyCandidateFormats_', 'readCandidates_', 'planLooksBroken_', 'CAND_FORMATS_', 'CAND_HEADERS_',
+  'betaAlpha_', 'betaVsTopix_', 'betaLabel_', 'portfolioBeta_', 'betaAlignedReturns_', 'BETA_CFG', 'scanCanContinue_', 'companyKey_', 'bloombergMention_', 'bloombergParse_', 'ensureBloombergTrigger_', 'updateReutersNews', 'updateBloombergNews', 'applyCandidateFormats_', 'readCandidates_', 'planLooksBroken_', 'CAND_FORMATS_', 'CAND_HEADERS_',
   // ダウ理論×フィボナッチの買い推奨（DowFib.js）
   'DF', 'dfSetup_', 'dfSwings_', 'dfRawSwings_', 'dfOrderPlan_', 'dfReason_',
   // SIGNAL_WEIGHT_ 算出の統計コア（MLWeights.js）。tools/calc_weights.js から呼ばれる純粋関数。
@@ -90,6 +90,7 @@ ${read('SheetUtils.js')}
 ${read('SheetSize.js')}
 ${read('Code.js')}
 ${read('DowFib.js')}
+${read('Beta.js')}
 ${read('Bloomberg.js')}
 ${read('MarketMacro.js')}
 ${read('JpxMargin.js')}
@@ -1569,6 +1570,103 @@ console.log('\n【37】UI/UX — 廃止シート削除の対象抽出・メニ�
     .flatMap(f => read(f).split('\n').map((l, i) => [f, i + 1, l]))
     .filter(([, , l]) => /(toast|alert)\(/.test(l) && /酒田/.test(l));
   eq(bad.map(b => b[0] + ':' + b[1]), [], 'toast・alert に旧名「酒田」が残っていない');
+}
+
+console.log('\n【38】ベータ・アルファ（Beta.js）');
+{
+  // 決定的な疑似乱数で指数のリターンを作り、銘柄の値をそこから組み立てる
+  let seed = 12345;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 - 0.5; };
+  const DAY = 86400, T0 = 1700000000;
+  const N = 300;
+  const rm = Array.from({ length: N }, () => rnd() * 0.04);
+  const mkBars = (rets, base, skip) => {
+    let c = base; const bars = [];
+    for (let i = 0; i <= rets.length; i++) {
+      if (i > 0) c *= 1 + rets[i - 1];
+      if (skip && skip.has(i)) continue;
+      bars.push({ t: T0 + i * DAY, c });
+    }
+    return bars;
+  };
+  const idx = mkBars(rm, 30000);
+
+  const b15 = M.betaAlpha_(mkBars(rm.map(r => 1.5 * r), 1000), idx);
+  ok_(b15 && Math.abs(b15.beta - 1.5) < 1e-6, 'リターンが指数の1.5倍の銘柄はベータ1.5（実際 ' + (b15 && b15.beta) + '）');
+  ok_(b15 && b15.r2 > 0.999, '完全に連動する銘柄の R² はほぼ1');
+  ok_(b15 && Math.abs(b15.alphaAnnual) < 1e-6, '上乗せが無ければアルファは0');
+  eq(b15 && b15.n, N, '日次リターンの本数が合う');
+
+  const bn = M.betaAlpha_(mkBars(rm.map(r => -0.5 * r), 1000), idx);
+  ok_(bn && Math.abs(bn.beta + 0.5) < 1e-6, '逆に動く銘柄はベータが負（-0.5）');
+
+  const a = M.betaAlpha_(mkBars(rm.map(r => r + 0.001), 1000), idx);
+  ok_(a && Math.abs(a.beta - 1) < 0.01, '毎日+0.1%上乗せしてもベータは約1');
+  ok_(a && Math.abs(a.alphaAnnual - 0.001 * M.BETA_CFG.ANNUAL_DAYS) < 0.01, '毎日+0.1%の上乗せは年率アルファ約24.5%（実際 ' + (a && a.alphaAnnual) + '）');
+
+  // 日付の突き合わせ: 銘柄側に欠けた日があっても、指数との対応がずれない
+  const skip = new Set([10, 50, 120, 200]);
+  const stockGap = mkBars(rm.map(r => 1.5 * r), 1000, skip);
+  const g = M.betaAlpha_(stockGap, idx);
+  ok_(g && g.n === N - skip.size, '銘柄側に欠けた日があれば、その日の前後のリターンは使わない（' + (g && g.n) + '本）');
+  // 欠けた日をまたぐ区間の2日分リターンは、指数側も2日分で測るのでベータは1.5付近に保たれる
+  ok_(g && Math.abs(g.beta - 1.5) < 0.05, '欠けた日があってもベータは約1.5（実際 ' + (g && g.beta) + '）');
+
+  // 分割などのデータの段差（-90%→+948%）は外す。外さないとベータが壊れる（実測: 1306.T）
+  const glitch = mkBars(rm.map(r => 1.5 * r), 1000);
+  for (let i = 100; i < glitch.length; i++) glitch[i].c = i < 150 ? glitch[i].c / 10 : glitch[i].c;   // 100〜149日目だけ10分の1
+  const gl = M.betaAlpha_(glitch, idx);
+  ok_(gl && gl.dropped === 2, '段差の日（下がる日と戻る日の2日）を外す（外した日数 ' + (gl && gl.dropped) + '）');
+  ok_(gl && Math.abs(gl.beta - 1.5) < 0.1, '段差を外せばベータは約1.5に保たれる（実際 ' + (gl && gl.beta) + '）');
+  eq(M.betaAlpha_(glitch, idx, { maxAbsRet: 100 }).dropped, 0, 'maxAbsRet を大きくすれば外さない');
+  ok_(Math.abs(M.betaAlpha_(glitch, idx, { maxAbsRet: 100 }).beta - 1.5) > 0.3, '段差を外さなければベータは大きくずれる（外す処理が効いている証拠）');
+  eq(b15 && b15.dropped, 0, '段差の無いデータでは外した日数は0');
+
+  // 計算できないときは null（0 や 1 を代わりに返さない）
+  eq(M.betaAlpha_(mkBars(rm.slice(0, 50).map(r => 1.5 * r), 1000), mkBars(rm.slice(0, 50), 30000)), null, '本数が足りなければ null');
+  eq(M.betaAlpha_(mkBars(rm.map(() => 0), 1000), idx), null, '銘柄の値が動かない（分散0）なら null');
+  eq(M.betaAlpha_(mkBars(rm, 1000), mkBars(rm.map(() => 0), 30000)), null, '指数の値が動かない（分散0）なら null');
+  eq(M.betaAlpha_([], idx), null, '銘柄が空なら null');
+  eq(M.betaAlpha_(null, null), null, 'null でも落ちない');
+  eq(M.betaAlpha_(mkBars(rm.map(r => 1.5 * r), 1000), []), null, '指数が空なら null');
+  const bad = mkBars(rm.map(r => 1.5 * r), 1000); bad[5].c = 0; bad[6].c = NaN;
+  ok_(M.betaAlpha_(bad, idx) !== undefined, '終値が0・NaN の足があっても落ちない');
+  ok_(M.betaAlpha_(mkBars(rm.map(r => 1.5 * r), 1000).slice(0, 130), idx, { minObs: 100 }) !== null, 'minObs を下げれば本数の少ない銘柄も計算できる');
+
+  // 表示ラベル
+  eq(M.betaLabel_(null), '計算不可', 'null は「計算不可」');
+  eq(M.betaLabel_({ beta: 0.5, r2: 0.5 }), '守り', 'ベータ0.5は守り');
+  eq(M.betaLabel_({ beta: 1.0, r2: 0.5 }), '市場並み', 'ベータ1.0は市場並み');
+  eq(M.betaLabel_({ beta: 1.5, r2: 0.5 }), '攻め', 'ベータ1.5は攻め');
+  eq(M.betaLabel_({ beta: 1.5, r2: 0.01 }), '参考外（市場と連動せず）', 'R² が低ければ、ベータが高くても「参考外」を先に出す');
+  eq(M.betaLabel_({ beta: 0.8, r2: 0.5 }), '市場並み', '境界 0.8 は守りに入らない');
+  eq(M.betaLabel_({ beta: 1.2, r2: 0.5 }), '市場並み', '境界 1.2 は攻めに入らない');
+
+  // ポートフォリオ・ベータ
+  const pb = M.portfolioBeta_([{ value: 600, beta: 1.5 }, { value: 400, beta: 0.5 }]);
+  ok_(pb && Math.abs(pb.beta - 1.1) < 1e-9 && pb.covered === 1 && pb.total === 1000, '時価加重: 0.6×1.5+0.4×0.5=1.1（実際 ' + (pb && pb.beta) + '）');
+  const pc = M.portfolioBeta_([{ value: 600, beta: 1.5 }, { value: 400, beta: null }]);
+  ok_(pc && pc.beta === 1.5 && Math.abs(pc.covered - 0.6) < 1e-9, 'ベータ不明の銘柄は除き、カバー率（0.6）を返す');
+  eq(M.portfolioBeta_([{ value: 400, beta: null }]), null, 'ベータが1つも無ければ null');
+  eq(M.portfolioBeta_([]), null, '保有が空なら null');
+  eq(M.portfolioBeta_(null), null, 'null でも落ちない');
+  const pz = M.portfolioBeta_([{ value: 0, beta: 9 }, { value: -5, beta: 9 }, { value: 100, beta: 1 }]);
+  ok_(pz && pz.beta === 1 && pz.total === 100, '時価が0以下の行は無視する');
+  const pn = M.portfolioBeta_([{ value: 100, beta: NaN }, { value: 100, beta: 2 }]);
+  ok_(pn && pn.beta === 2 && pn.covered === 0.5, 'ベータが NaN の行は不明として扱う');
+
+  // 既定の測り方
+  eq([M.BETA_CFG.INDEX_SYMBOL, M.BETA_CFG.RANGE, M.BETA_CFG.MIN_OBS], ['1306.T', '3y', 250], '既定は 1306.T・3年・最低250本');
+  eq(M.betaVsTopix_(mkBars(rm.slice(0, 200).map(r => 1.5 * r), 1000), mkBars(rm.slice(0, 200), 30000)), null, '既定では250本未満（約1年未満）は null');
+  const dv = M.betaVsTopix_(mkBars(rm.map(r => 1.5 * r), 1000), idx);
+  ok_(dv && Math.abs(dv.beta - 1.5) < 1e-6 && dv.n === N, '既定で300本あれば計算できる');
+
+  // 実際の Yahoo 形式（parseYahooBars_）の出力でも動く（t・c を持つ）
+  const fake = { getResponseCode: () => 200, getContentText: () => JSON.stringify({ chart: { result: [{
+    timestamp: idx.map(b => b.t),
+    indicators: { quote: [{ open: idx.map(b => b.c), high: idx.map(b => b.c), low: idx.map(b => b.c), close: idx.map(b => b.c), volume: idx.map(() => 1) }] } }] } }) };
+  const pb2 = M.betaAlpha_(M.parseYahooBars_(fake), idx);
+  ok_(pb2 && Math.abs(pb2.beta - 1) < 1e-9, 'parseYahooBars_ の出力同士なら、同じ系列のベータは1');
 }
 
 console.log('\n' + '─'.repeat(62));
