@@ -8,7 +8,7 @@ const JPX_MARGIN = {
   STALE_DAYS: 14,     // 申込み日からこの日数を超えたら「古い」と警告
   TAB_COLOR: '#795548',
   SHEET2: '2市場信用倍率',
-  HEADER2: ['日付', '売り残(百万円)', '買い残(百万円)', '信用倍率', '信用評価損益率', '1570信用倍率', 'SQ'],
+  HEADER2: ['日付', '売り残(百万円)', '買い残(百万円)', '信用倍率', '信用評価損益率', '1570信用倍率', 'SQ', '月内の週'],
   TW_URL: 'https://www.traders.co.jp/margin_derivatives/margin_transition',  // 信用評価損益率の取得元（JPXには無い）
   RED_SELL_MAX: 800000,   // 売り残がこの値(百万円＝8000億円)以下なら赤字
 };
@@ -116,15 +116,16 @@ function formatJpx2MarketSheet_(sh) {
   const n = sh.getLastRow();
   if (n < 2) return;
   const r = n - 1;
-  sh.getRange(2, 1, r, 7).sort({ column: 1, ascending: false });   // 範囲指定の sort（固定行に頼らない）
-  if (typeof styleSheet_ === 'function') styleSheet_(sh, 7, '#37474F', '#FDF3D8');
-  const body = sh.getRange(2, 1, r, 7);
+  sh.getRange(2, 1, r, 8).sort({ column: 1, ascending: false });   // 範囲指定の sort（固定行に頼らない）
+  if (typeof styleSheet_ === 'function') styleSheet_(sh, 8, '#37474F', '#FDF3D8');
+  const body = sh.getRange(2, 1, r, 8);
   body.setHorizontalAlignment('center').setFontWeight('bold').setFontColor('#000000');
   sh.getRange(2, 1, r, 1).setNumberFormat('yyyy/m/d');
   sh.getRange(2, 2, r, 2).setNumberFormat('#,##0');
   sh.getRange(2, 4, r, 2).setNumberFormat('0.00');
   sh.getRange(2, 4, r, 1).setFontColor('#7030A0');
   sh.getRange(2, 7, r, 1).setNumberFormat('@').setFontColor('#B71C1C');   // SQ週（文字）
+  sh.getRange(2, 8, r, 1).setNumberFormat('@').setFontColor('#37474F');   // 月内の週（文字）
   sh.getRange(2, 6, r, 1).setNumberFormat('0.00').setFontColor('#7030A0');   // 1570信用倍率（信用倍率と同じ紫）
   const rules = [
     SpreadsheetApp.newConditionalFormatRule()
@@ -155,7 +156,7 @@ function syncJpx2MarketSheet_() {
     const r = readJpxMtcurrentXlsx_(JPX_MARGIN.BASE + l.href);
     if (!r || !isFinite(r.sell2M)) throw new Error('二市場の値を読めません: ' + l.ymd);
     const d = new Date(Number(l.ymd.slice(0, 4)), Number(l.ymd.slice(4, 6)) - 1, Number(l.ymd.slice(6, 8)));
-    if (sh.getLastRow() < 2) { if (typeof ensureSheetSize_ === 'function') ensureSheetSize_(sh, 2, 7); }
+    if (sh.getLastRow() < 2) { if (typeof ensureSheetSize_ === 'function') ensureSheetSize_(sh, 2, 8); }
     else sh.insertRowBefore(2);                       // 新しい週を一番上へ（新しい順）
     sh.getRange(2, 1, 1, 5).setValues([[d, r.sell2M, r.buy2M, r.ratio2M, '']]);
     have[key] = true; added++;
@@ -174,6 +175,7 @@ function jpxWeeklyJob() {
   const sh = SpreadsheetApp.getActive().getSheetByName(JPX_MARGIN.SHEET2);
   if (!sh || sh.getLastRow() < 2) return 0;
   formatJpx2MarketSheet_(sh);                       // 表示ルールを毎回当て直す（並び・書式・条件付き書式）
+  try { fillJpx2MarketCycle_(sh); } catch (e) { Logger.log('月内の週の書き込みに失敗（2市場信用倍率の本体は正常）: ' + e.message); }
   try { fillJpx2MarketSq_(sh); } catch (e) { Logger.log('SQ表示の書き込みに失敗（2市場信用倍率の本体は正常）: ' + e.message); }
   try { writeBriefingMargin_(sh); } catch (e) { Logger.log('MarketBriefingへの信用倍率の書き込みに失敗（2市場信用倍率シートは正常）: ' + e.message); }
   const last = sh.getRange(2, 1, 1, 6).getValues()[0];   // 新しい順なので2行目が最新週
@@ -284,13 +286,13 @@ const BRIEFING_MARGIN_WEEKS_ = 12;
 
 // 元シートの本体行（見出しを除く・新しい順）から、MarketBriefing に出す行を作る（純関数）。日付の無い行は除く。
 function briefingMarginRows_(values, n) {
-  return (values || []).filter(r => r && r[0] !== '' && r[0] != null).slice(0, n || BRIEFING_MARGIN_WEEKS_).map(r => r.slice(0, 7));
+  return (values || []).filter(r => r && r[0] !== '' && r[0] != null).slice(0, n || BRIEFING_MARGIN_WEEKS_).map(r => r.slice(0, 8));
 }
 
 function writeBriefingMargin_(src) {
   const id = briefingSpreadsheetId_();
   if (!id || !src || src.getLastRow() < 2) return;
-  const rows = briefingMarginRows_(src.getRange(2, 1, src.getLastRow() - 1, 7).getValues());
+  const rows = briefingMarginRows_(src.getRange(2, 1, src.getLastRow() - 1, 8).getValues());
   if (!rows.length) return;
   const ss = SpreadsheetApp.openById(id);
   let sh = ss.getSheetByName(BRIEFING_MARGIN_SHEET_);
@@ -367,4 +369,23 @@ function planJpx2MarketBackfill_(hist, haveKeys, from) {
     const p = h[0].split('/').map(Number);
     return [new Date(p[0], p[1] - 1, p[2]), h[1], h[2], Math.round(h[2] / h[1] * 100) / 100];
   });
+}
+
+// ---------------------------------------------------------------------------
+//  月内の週（H列）。売り残は月内で周期的に動く（2015〜2026年・約600週で検定、並べ替えp<0.0001、12年とも同じ向き）:
+//  第2〜4週は前週比+2〜3%増え、第1週（−3.6%）と第5週（−6.5%）に減る。申込日の「日」で第N週を決める。
+//  原因は未確認（月末・月初の決済・期日が関係する、は推測）。
+// ---------------------------------------------------------------------------
+// 申込日 date（Date）の月内の週ラベル。例: '第1週 減りやすい' '第3週 増えやすい'（純関数）
+function monthWeekLabel_(date) {
+  const n = Math.floor((date.getDate() - 1) / 7) + 1;
+  return '第' + n + '週 ' + ((n === 1 || n === 5) ? '減りやすい' : '増えやすい');
+}
+
+function fillJpx2MarketCycle_(sh) {
+  if (!sh || sh.getLastRow() < 2) return 0;
+  const n = sh.getLastRow() - 1;
+  const out = sh.getRange(2, 1, n, 1).getValues().map(r => [r[0] instanceof Date ? monthWeekLabel_(r[0]) : '']);
+  sh.getRange(2, 8, n, 1).setValues(out);
+  return n;
 }

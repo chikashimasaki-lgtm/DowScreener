@@ -284,6 +284,7 @@ function claspJpxSync() { return syncJpxMarginHistory_(); }
 function claspBriefingMargin() {
   const sh = ensureJpx2MarketSheet_();   // G列（SQ）の見出しが無ければ足す
   const sq = fillJpx2MarketSq_(sh);
+  fillJpx2MarketCycle_(sh);
   formatJpx2MarketSheet_(sh);
   writeBriefingMargin_(sh);
   return { rows: sh.getLastRow() - 1, sqWeeks: sq };
