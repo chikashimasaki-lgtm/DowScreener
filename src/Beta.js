@@ -113,3 +113,20 @@ function portfolioBeta_(holdings) {
 function betaVsTopix_(stockBars, topixBars) {
   return betaAlpha_(stockBars, topixBars, { minObs: BETA_CFG.MIN_OBS });
 }
+
+// 根拠列の末尾に足す短い文字列。計算できないときは理由を出す（0 や 1 を出さない）。
+function betaNote_(res) {
+  if (!res) return 'β 計算不可';
+  const b = 'β' + res.beta.toFixed(2);
+  if (res.r2 < BETA_CFG.MIN_R2) return b + '（参考外・市場と連動せず）';
+  const a = res.alphaAnnual * 100;
+  return b + '（' + betaLabel_(res) + '） α' + (a >= 0 ? '+' : '-') + Math.abs(a).toFixed(0) + '% R²' + res.r2.toFixed(2);
+}
+
+// 売買プラン1行目の要約に足す、保有のポートフォリオ・ベータ。pb は portfolioBeta_ の返り値（null なら何も足さない）。
+function betaSummary_(pb) {
+  if (!pb) return '';
+  const cov = Math.round(pb.covered * 100);
+  if (pb.covered < 0.5) return '｜保有β 参考外（カバー率' + cov + '%）';
+  return '｜保有β' + pb.beta.toFixed(2) + '（カバー率' + cov + '%）';
+}
