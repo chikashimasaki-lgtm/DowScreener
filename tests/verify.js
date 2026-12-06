@@ -67,7 +67,7 @@ const EXPORTS = [
   'tickSize_', 'roundToTick_', 'priceLimit_', 'dowSwings_', 'pullbackLow_', 'buildOrderPlan_',
   'planRow_', 'PLAN_HEADERS_', 'planTargets_', 'toNum_', 'topPicks_', 'briefingRows_', 'planSummary_',
   'planMailLine_', 'webPlanRows_', 'ifdocoExpiry_', 'IFDOCO_MAX_DAYS_', 'SAKATA_PROFIT_LABEL_', 'codeLinkRichText_', 'tvChartUrl_',
-  'betaAlpha_', 'betaVsTopix_', 'betaLabel_', 'portfolioBeta_', 'betaAlignedReturns_', 'BETA_CFG', 'scanCanContinue_', 'companyKey_', 'bloombergMention_', 'bloombergParse_', 'ensureBloombergTrigger_', 'updateReutersNews', 'updateBloombergNews', 'applyCandidateFormats_', 'readCandidates_', 'planLooksBroken_', 'CAND_FORMATS_', 'CAND_HEADERS_',
+  'betaAlpha_', 'betaVsTopix_', 'betaNote_', 'betaSummary_', 'attachPlanBeta_', 'planReason_', 'betaLabel_', 'portfolioBeta_', 'betaAlignedReturns_', 'BETA_CFG', 'scanCanContinue_', 'companyKey_', 'bloombergMention_', 'bloombergParse_', 'ensureBloombergTrigger_', 'updateReutersNews', 'updateBloombergNews', 'applyCandidateFormats_', 'readCandidates_', 'planLooksBroken_', 'CAND_FORMATS_', 'CAND_HEADERS_',
   // ダウ理論×フィボナッチの買い推奨（DowFib.js）
   'DF', 'dfSetup_', 'dfSwings_', 'dfRawSwings_', 'dfOrderPlan_', 'dfReason_',
   // SIGNAL_WEIGHT_ 算出の統計コア（MLWeights.js）。tools/calc_weights.js から呼ばれる純粋関数。
@@ -1660,6 +1660,58 @@ console.log('\n【38】ベータ・アルファ（Beta.js）');
   eq(M.betaVsTopix_(mkBars(rm.slice(0, 200).map(r => 1.5 * r), 1000), mkBars(rm.slice(0, 200), 30000)), null, '既定では250本未満（約1年未満）は null');
   const dv = M.betaVsTopix_(mkBars(rm.map(r => 1.5 * r), 1000), idx);
   ok_(dv && Math.abs(dv.beta - 1.5) < 1e-6 && dv.n === N, '既定で300本あれば計算できる');
+
+  // 表示文字列
+  eq(M.betaNote_(null), 'β 計算不可', 'ベータが計算できなければ「β 計算不可」（0 や 1 を出さない）');
+  eq(M.betaNote_({ beta: 1.834, alphaAnnual: 0.11, r2: 0.34 }), 'β1.83（攻め） α+11% R²0.34', '攻めの銘柄の表示');
+  eq(M.betaNote_({ beta: 0.28, alphaAnnual: -0.004, r2: 0.05 }), 'β0.28（参考外・市場と連動せず）', 'R²が低ければアルファは出さず「参考外」');
+  eq(M.betaNote_({ beta: 0.77, alphaAnnual: -0.06, r2: 0.46 }), 'β0.77（守り） α-6% R²0.46', '負のアルファは「-」');
+  eq(M.betaSummary_(null), '', '保有ベータが無ければ要約に足さない');
+  eq(M.betaSummary_({ beta: 1.2, covered: 0.8, total: 1000 }), '｜保有β1.20（カバー率80%）', '要約に保有ベータとカバー率');
+  eq(M.betaSummary_({ beta: 1.2, covered: 0.4, total: 1000 }), '｜保有β 参考外（カバー率40%）', 'カバー率が5割未満なら参考外');
+  eq(M.planReason_({ reason: '押し目' }), '押し目', 'ベータが無ければ根拠は従来どおり');
+  eq(M.planReason_({ reason: '押し目', betaNote: 'β1.00（市場並み）' }), '押し目／β1.00（市場並み）', '根拠の末尾にベータを足す');
+  eq(M.planReason_({ reason: '', betaNote: 'β 計算不可' }), 'β 計算不可', '根拠が空ならベータだけ');
+
+  // attachPlanBeta_（通信は差し替え）
+  {
+    const mk = () => [
+      { kind: '買い推奨A', pick: true, code: '1111', name: 'A', reason: '押し目', pos: null, extra: [] },
+      { kind: '保有', pick: false, code: '2222', name: 'B', reason: '', pos: { shares: 100, cost: 900 }, extra: [] },
+      { kind: '保有', pick: false, code: '3333', name: 'C', reason: '', pos: { shares: 100, cost: 900 }, extra: [] },
+    ];
+    const flat = mkBars(rm.map(() => 0), 1000);
+    const ts = mk();
+    M.attachPlanBeta_(ts, { indexBars: () => idx, stockBars: () => [mkBars(rm.map(r => 1.5 * r), 1000), mkBars(rm.map(r => 0.5 * r), 500), flat] });
+    ok_(ts[0].betaNote.indexOf('β1.50（攻め）') === 0, '買い推奨にも根拠のベータが付く（' + ts[0].betaNote + '）');
+    eq(ts[2].betaNote, 'β 計算不可', '値が動かない銘柄は「β 計算不可」');
+    eq(ts[2].betaUse, null, '計算できない銘柄はポートフォリオ・ベータに入れない');
+    ok_(Math.abs(ts[1].value - 100 * (500 * rm.reduce((c, r) => c * (1 + 0.5 * r), 1))) < 1e-6, '保有の時価は 株数×最新の終値');
+    eq(ts[0].value, 0, '買い推奨の時価は0（ポートフォリオに入れない）');
+    const summ = M.planSummary_(ts);
+    ok_(/｜保有 2件｜保有β 参考外（カバー率\d+%）$/.test(summ), '保有のうちベータが計算できた銘柄の時価が5割未満なら「参考外」（' + summ + '）');
+    const t4 = mk();
+    M.attachPlanBeta_(t4, { indexBars: () => idx, stockBars: () => [flat, mkBars(rm.map(r => 0.5 * r), 500), mkBars(rm.map(r => 1.5 * r), 500)] });
+    const summ4 = M.planSummary_(t4);
+    const v1 = 100 * 500 * rm.reduce((c, r) => c * (1 + 0.5 * r), 1), v2 = 100 * 500 * rm.reduce((c, r) => c * (1 + 1.5 * r), 1);
+    const want = ((v1 * 0.5 + v2 * 1.5) / (v1 + v2)).toFixed(2);
+    ok_(summ4.endsWith('｜保有 2件｜保有β' + want + '（カバー率100%）'), '保有が両方計算できれば時価加重の保有ベータ（期待 β' + want + '。' + summ4 + '）');
+    // 指数が取れない → 全行「計算不可」・例外なし
+    const t2 = mk();
+    M.attachPlanBeta_(t2, { indexBars: () => [], stockBars: () => [flat, flat, flat] });
+    eq(t2.map(x => x.betaNote), ['β 計算不可', 'β 計算不可', 'β 計算不可'], '指数が取れなければ全行「β 計算不可」');
+    // 例外が出ても止めない・根拠は元のまま
+    const t3 = mk();
+    M.attachPlanBeta_(t3, { indexBars: () => { throw new Error('通信失敗'); }, stockBars: () => [] });
+    eq(t3.map(x => x.betaNote), [undefined, undefined, undefined], '通信が例外でも止まらず、根拠は従来のまま');
+    // 行の列数は11のまま（列を増やしていない）
+    const op = { ok: true, close: 100, shares: 100, entry: 100, target: 110, stop: 95, lossYen: 500, notes: [], trend: '上昇', pullbackLow: 95 };
+    eq(M.planRow_(ts[0], op).length, M.PLAN_HEADERS_.length, 'ベータを付けても行の列数は変わらない');
+    ok_(String(M.planRow_(ts[0], op)[9]).indexOf('押し目／β1.50') === 0, '根拠列（10列目）にベータが入る');
+    ok_(String(M.planRow_(ts[0], op)[10]).indexOf('β') === -1, 'メモ列（11列目）にはベータを入れない（AIコメントが上書きするため）');
+    eq(M.planSummary_([]), M.planSummary_([]), '空でも落ちない');
+    eq(M.attachPlanBeta_([], {}), undefined, '対象が空でも何もしない');
+  }
 
   // 実際の Yahoo 形式（parseYahooBars_）の出力でも動く（t・c を持つ）
   const fake = { getResponseCode: () => 200, getContentText: () => JSON.stringify({ chart: { result: [{

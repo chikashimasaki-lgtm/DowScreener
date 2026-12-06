@@ -1986,6 +1986,12 @@ function planTargets_(cands, held) {
   return buys.concat(holds);
 }
 
+// 根拠列の文字列。ベータ（attachPlanBeta_ が付ける）があれば末尾に足す。メモ列は AI コメントが上書きするので根拠列に置く。
+function planReason_(t) {
+  const r = (t && t.reason) || '';
+  return (t && t.betaNote) ? (r ? r + '／' : '') + t.betaNote : r;
+}
+
 // 1銘柄ぶんのシート行。算出できなかった場合も、そこまでで計算できた価格はメモの理由とあわせて出す。
 function planRow_(t, p, expiryLabel) {
   const held = t.kind === '保有';
@@ -1997,7 +2003,7 @@ function planRow_(t, p, expiryLabel) {
       held ? (pos.cost || '') : (p && p.entry != null ? p.entry : ''),
       (p && p.target != null) ? p.target : '',
       (p && p.stop != null) ? p.stop : '',
-      '', t.reason || '',
+      '', planReason_(t),
       [(held ? '算出不可：' : '見送り：') + why].concat(extra).join('／')];
   }
   const notes = [];
@@ -2022,7 +2028,38 @@ function planRow_(t, p, expiryLabel) {
   return [t.kind, t.code, t.name, p.close,
     p.shares || '',
     held ? (pos.cost || '') : p.entry,
-    p.target, p.stop, p.lossYen || '', t.reason || '', notes.join('／')];
+    p.target, p.stop, p.lossYen || '', planReason_(t), notes.join('／')];
+}
+
+/**
+ * 売買プランの各銘柄にベータ・アルファ（日次3年・TOPIX基準）を付ける。表示のみで、推奨の判定には使わない。
+ * 失敗しても例外は出さず、決算予定と同じく「載せずに続行」する（指数が取れなければ全行「β 計算不可」）。
+ * io は試験用の差し替え口（本番は未指定）: { indexBars(): bars, stockBars(codes): bars[] }
+ */
+function attachPlanBeta_(targets, io) {
+  if (!targets || !targets.length) return;
+  const f = io || {};
+  try {
+    const codes = targets.map(t => t.code);
+    const idx = f.indexBars ? f.indexBars() : fetchIndexBars_(BETA_CFG.INDEX_SYMBOL, BETA_CFG.RANGE);
+    let list;
+    if (f.stockBars) list = f.stockBars(codes);
+    else {
+      const resps = fetchAllWithRetry_(codes.map(code => yahooChartRequest_(code, BETA_CFG.RANGE))) || [];
+      list = codes.map((code, i) => (resps[i] && resps[i].getResponseCode() === 200) ? parseYahooBars_(resps[i]) : []);
+    }
+    if (!idx || !idx.length) Logger.log('ベータ: 指数 ' + BETA_CFG.INDEX_SYMBOL + ' を取得できず、全銘柄「計算不可」');
+    targets.forEach((t, i) => {
+      const bars = (list && list[i]) || [];
+      const res = (idx && idx.length) ? betaVsTopix_(bars, idx) : null;
+      t.betaRes = res;
+      t.betaNote = betaNote_(res);
+      // ポートフォリオ・ベータには、市場と連動している（R²が足りる）銘柄だけを入れる
+      t.betaUse = (res && res.r2 >= BETA_CFG.MIN_R2) ? res.beta : null;
+      const shares = t.pos && t.pos.shares;
+      t.value = (!t.pick && shares > 0 && bars.length) ? shares * bars[bars.length - 1].c : 0;
+    });
+  } catch (e) { Logger.log('ベータの計算に失敗（載せずに続行）: ' + e.message); }
 }
 
 /**
@@ -2156,7 +2193,8 @@ function planSummary_(targets) {
   const holds = (targets || []).length - picks.length;
   return Utilities.formatDate(new Date(), 'JST', 'MM/dd HH:mm') + ' 更新｜買い推奨 ' + picks.length + '件'
     + (picks.length ? '（確度A ' + a + '件）' : '（本日は条件を満たす銘柄なし）')
-    + '｜保有 ' + holds + '件';
+    + '｜保有 ' + holds + '件'
+    + (holds ? betaSummary_(portfolioBeta_((targets || []).filter(t => !t.pick).map(t => ({ value: t.value || 0, beta: t.betaUse != null ? t.betaUse : null })))) : '');
 }
 
 // 候補シートと保有銘柄から売買プランを作り直す（走査完了時とメニューの両方から呼ぶ）。
@@ -2179,6 +2217,7 @@ function buildPlansFromSignals_(sig) {
   Object.keys(un).forEach(k => { if (!un[k]) delete held.names[k]; });
   const targets = planTargets_(cands, held);
   attachPlanExtras_(targets);
+  attachPlanBeta_(targets);
   return { targets: targets, plans: writePlanSheet_(targets), notes: notes };
 }
 
