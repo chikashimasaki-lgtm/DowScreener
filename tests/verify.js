@@ -67,7 +67,7 @@ const EXPORTS = [
   'tickSize_', 'roundToTick_', 'priceLimit_', 'dowSwings_', 'pullbackLow_', 'buildOrderPlan_',
   'planRow_', 'PLAN_HEADERS_', 'planTargets_', 'toNum_', 'topPicks_', 'briefingRows_', 'planSummary_',
   'planMailLine_', 'webPlanRows_', 'ifdocoExpiry_', 'IFDOCO_MAX_DAYS_', 'SAKATA_PROFIT_LABEL_', 'codeLinkRichText_', 'tvChartUrl_',
-  'betaAlpha_', 'betaVsTopix_', 'betaNote_', 'betaSummary_', 'attachPlanBeta_', 'planReason_', 'betaLabel_', 'portfolioBeta_', 'betaAlignedReturns_', 'BETA_CFG', 'scanCanContinue_', 'companyKey_', 'bloombergMention_', 'bloombergParse_', 'ensureBloombergTrigger_', 'updateReutersNews', 'updateBloombergNews', 'applyCandidateFormats_', 'readCandidates_', 'planLooksBroken_', 'CAND_FORMATS_', 'CAND_HEADERS_',
+  'briefingMarginRows_', 'sqDayOfMonth_', 'sqLabelForWeek_', 'betaAlpha_', 'betaVsTopix_', 'betaNote_', 'betaSummary_', 'attachPlanBeta_', 'planReason_', 'betaLabel_', 'portfolioBeta_', 'betaAlignedReturns_', 'BETA_CFG', 'scanCanContinue_', 'companyKey_', 'bloombergMention_', 'bloombergParse_', 'ensureBloombergTrigger_', 'updateReutersNews', 'updateBloombergNews', 'applyCandidateFormats_', 'readCandidates_', 'planLooksBroken_', 'CAND_FORMATS_', 'CAND_HEADERS_',
   // ダウ理論×フィボナッチの買い推奨（DowFib.js）
   'DF', 'dfSetup_', 'dfSwings_', 'dfRawSwings_', 'dfOrderPlan_', 'dfReason_',
   // SIGNAL_WEIGHT_ 算出の統計コア（MLWeights.js）。tools/calc_weights.js から呼ばれる純粋関数。
@@ -1719,6 +1719,33 @@ console.log('\n【38】ベータ・アルファ（Beta.js）');
     indicators: { quote: [{ open: idx.map(b => b.c), high: idx.map(b => b.c), low: idx.map(b => b.c), close: idx.map(b => b.c), volume: idx.map(() => 1) }] } }] } }) };
   const pb2 = M.betaAlpha_(M.parseYahooBars_(fake), idx);
   ok_(pb2 && Math.abs(pb2.beta - 1) < 1e-9, 'parseYahooBars_ の出力同士なら、同じ系列のベータは1');
+}
+
+// 【39】MarketBriefing へ写す2市場信用倍率の行
+{
+  const src = [['2026/12/04', 900000, 1500000, 1.67, 3.1, 4.2], ['2026/11/27', 880000, 1480000, 1.68, '', ''], ['', '', '', '', '', ''], ['2026/11/20', 1, 2, 3, 4, 5, 'SQ', 'はみ出し列']];
+  const r = M.briefingMarginRows_(src);
+  eq(r.length, 3, '日付の無い行は除く');
+  eq(r[0], src[0], '新しい順のまま');
+  eq(r[2].length, 7, '8列目以降は写さない（SQ列まで）');
+  eq(M.briefingMarginRows_(src, 2).length, 2, '週数の上限で切る');
+  eq(M.briefingMarginRows_(null), [], 'null でも空配列');
+  eq(M.briefingMarginRows_(Array.from({ length: 30 }, (_, i) => ['d' + i, 1, 2, 3, 4, 5, ''])).length, 12, '既定は直近12週');
+}
+
+// 【40】SQ日（毎月第2金曜、休場なら前営業日）
+{
+  const open = () => true, d = (y, m, dd) => new Date(y, m - 1, dd);
+  eq(M.sqDayOfMonth_(2026, 12, open), d(2026, 12, 11), '2026/12のSQ日は12/11（第2金曜）');
+  eq(M.sqDayOfMonth_(2026, 1, open), d(2026, 1, 9), '2026/1のSQ日は1/9');
+  eq(M.sqDayOfMonth_(2026, 9, open), d(2026, 9, 11), '2026/9のSQ日は9/11');
+  eq(M.sqDayOfMonth_(2026, 5, x => x.getDate() !== 8), d(2026, 5, 7), '第2金曜(5/8)が休場なら前営業日(5/7)');
+  eq(M.sqLabelForWeek_(d(2026, 12, 11), open), 'メジャーSQ 12/11', '12/11申込週はメジャーSQ');
+  eq(M.sqLabelForWeek_(d(2026, 1, 9), open), 'ミニSQ 1/9', '1/9申込週はミニSQ');
+  eq(M.sqLabelForWeek_(d(2026, 12, 4), open), '', 'SQの前の週は空');
+  eq(M.sqLabelForWeek_(d(2026, 12, 18), open), '', 'SQの翌週は空');
+  eq(M.sqLabelForWeek_(d(2026, 5, 8), x => x.getDate() !== 8), 'ミニSQ 5/7', '前倒しでも、その週の行に出る');
+  eq(M.sqLabelForWeek_(d(2026, 3, 13), open), 'メジャーSQ 3/13', '3月はメジャー');
 }
 
 console.log('\n' + '─'.repeat(62));
