@@ -67,7 +67,7 @@ const EXPORTS = [
   'tickSize_', 'roundToTick_', 'priceLimit_', 'dowSwings_', 'pullbackLow_', 'buildOrderPlan_',
   'planRow_', 'PLAN_HEADERS_', 'planTargets_', 'toNum_', 'topPicks_', 'briefingRows_', 'planSummary_',
   'planMailLine_', 'webPlanRows_', 'ifdocoExpiry_', 'IFDOCO_MAX_DAYS_', 'SAKATA_PROFIT_LABEL_', 'codeLinkRichText_', 'tvChartUrl_',
-  'briefingMarginRows_', 'planJpx2MarketBackfill_', 'sqDayOfMonth_', 'sqLabelForWeek_', 'betaAlpha_', 'betaVsTopix_', 'betaNote_', 'betaSummary_', 'attachPlanBeta_', 'planReason_', 'betaLabel_', 'portfolioBeta_', 'betaAlignedReturns_', 'BETA_CFG', 'scanCanContinue_', 'companyKey_', 'bloombergMention_', 'bloombergParse_', 'ensureBloombergTrigger_', 'updateReutersNews', 'updateBloombergNews', 'applyCandidateFormats_', 'readCandidates_', 'planLooksBroken_', 'CAND_FORMATS_', 'CAND_HEADERS_',
+  'briefingMarginRows_', 'monthWeekLabel_', 'planJpx2MarketBackfill_', 'sqDayOfMonth_', 'sqLabelForWeek_', 'betaAlpha_', 'betaVsTopix_', 'betaNote_', 'betaSummary_', 'attachPlanBeta_', 'planReason_', 'betaLabel_', 'portfolioBeta_', 'betaAlignedReturns_', 'BETA_CFG', 'scanCanContinue_', 'companyKey_', 'bloombergMention_', 'bloombergParse_', 'ensureBloombergTrigger_', 'updateReutersNews', 'updateBloombergNews', 'applyCandidateFormats_', 'readCandidates_', 'planLooksBroken_', 'CAND_FORMATS_', 'CAND_HEADERS_',
   // ダウ理論×フィボナッチの買い推奨（DowFib.js）
   'DF', 'dfSetup_', 'dfSwings_', 'dfRawSwings_', 'dfOrderPlan_', 'dfReason_',
   // SIGNAL_WEIGHT_ 算出の統計コア（MLWeights.js）。tools/calc_weights.js から呼ばれる純粋関数。
@@ -1723,14 +1723,14 @@ console.log('\n【38】ベータ・アルファ（Beta.js）');
 
 // 【39】MarketBriefing へ写す2市場信用倍率の行
 {
-  const src = [['2026/12/04', 900000, 1500000, 1.67, 3.1, 4.2], ['2026/11/27', 880000, 1480000, 1.68, '', ''], ['', '', '', '', '', ''], ['2026/11/20', 1, 2, 3, 4, 5, 'SQ', 'はみ出し列']];
+  const src = [['2026/12/04', 900000, 1500000, 1.67, 3.1, 4.2], ['2026/11/27', 880000, 1480000, 1.68, '', ''], ['', '', '', '', '', ''], ['2026/11/20', 1, 2, 3, 4, 5, 'SQ', '月', 'はみ出し列']];
   const r = M.briefingMarginRows_(src);
   eq(r.length, 3, '日付の無い行は除く');
   eq(r[0], src[0], '新しい順のまま');
-  eq(r[2].length, 7, '8列目以降は写さない（SQ列まで）');
+  eq(r[2].length, 8, '9列目以降は写さない（月内の週列まで）');
   eq(M.briefingMarginRows_(src, 2).length, 2, '週数の上限で切る');
   eq(M.briefingMarginRows_(null), [], 'null でも空配列');
-  eq(M.briefingMarginRows_(Array.from({ length: 30 }, (_, i) => ['d' + i, 1, 2, 3, 4, 5, ''])).length, 12, '既定は直近12週');
+  eq(M.briefingMarginRows_(Array.from({ length: 30 }, (_, i) => ['d' + i, 1, 2, 3, 4, 5, '', ''])).length, 12, '既定は直近12週');
 }
 
 // 【40】SQ日（毎月第2金曜、休場なら前営業日）
@@ -1761,6 +1761,17 @@ console.log('\n【38】ベータ・アルファ（Beta.js）');
   eq(r[1][3], 5, '4500/900=5');
   eq(M.planJpx2MarketBackfill_(hist, {}, '2099/01/01'), [], '該当なしは空配列');
   eq(M.planJpx2MarketBackfill_(null, null, '2026/01/01'), [], 'null でも空配列');
+}
+
+// 【42】月内の週（第1・第5週は減りやすく、第2〜4週は増えやすい）
+{
+  const d = (y, m, dd) => new Date(y, m - 1, dd);
+  eq(M.monthWeekLabel_(d(2026, 12, 4)), '第1週 減りやすい', '4日は第1週');
+  eq(M.monthWeekLabel_(d(2026, 12, 7)), '第1週 減りやすい', '7日は第1週の末');
+  eq(M.monthWeekLabel_(d(2026, 12, 11)), '第2週 増えやすい', '11日は第2週');
+  eq(M.monthWeekLabel_(d(2026, 11, 20)), '第3週 増えやすい', '20日は第3週');
+  eq(M.monthWeekLabel_(d(2026, 11, 27)), '第4週 増えやすい', '27日は第4週');
+  eq(M.monthWeekLabel_(d(2026, 10, 30)), '第5週 減りやすい', '30日は第5週');
 }
 
 console.log('\n' + '─'.repeat(62));
