@@ -67,7 +67,7 @@ const EXPORTS = [
   'tickSize_', 'roundToTick_', 'priceLimit_', 'dowSwings_', 'pullbackLow_', 'buildOrderPlan_',
   'planRow_', 'PLAN_HEADERS_', 'planTargets_', 'toNum_', 'topPicks_', 'briefingRows_', 'planSummary_',
   'planMailLine_', 'webPlanRows_', 'ifdocoExpiry_', 'IFDOCO_MAX_DAYS_', 'SAKATA_PROFIT_LABEL_', 'codeLinkRichText_', 'tvChartUrl_',
-  'briefingMarginRows_', 'sqDayOfMonth_', 'sqLabelForWeek_', 'betaAlpha_', 'betaVsTopix_', 'betaNote_', 'betaSummary_', 'attachPlanBeta_', 'planReason_', 'betaLabel_', 'portfolioBeta_', 'betaAlignedReturns_', 'BETA_CFG', 'scanCanContinue_', 'companyKey_', 'bloombergMention_', 'bloombergParse_', 'ensureBloombergTrigger_', 'updateReutersNews', 'updateBloombergNews', 'applyCandidateFormats_', 'readCandidates_', 'planLooksBroken_', 'CAND_FORMATS_', 'CAND_HEADERS_',
+  'briefingMarginRows_', 'planJpx2MarketBackfill_', 'sqDayOfMonth_', 'sqLabelForWeek_', 'betaAlpha_', 'betaVsTopix_', 'betaNote_', 'betaSummary_', 'attachPlanBeta_', 'planReason_', 'betaLabel_', 'portfolioBeta_', 'betaAlignedReturns_', 'BETA_CFG', 'scanCanContinue_', 'companyKey_', 'bloombergMention_', 'bloombergParse_', 'ensureBloombergTrigger_', 'updateReutersNews', 'updateBloombergNews', 'applyCandidateFormats_', 'readCandidates_', 'planLooksBroken_', 'CAND_FORMATS_', 'CAND_HEADERS_',
   // ダウ理論×フィボナッチの買い推奨（DowFib.js）
   'DF', 'dfSetup_', 'dfSwings_', 'dfRawSwings_', 'dfOrderPlan_', 'dfReason_',
   // SIGNAL_WEIGHT_ 算出の統計コア（MLWeights.js）。tools/calc_weights.js から呼ばれる純粋関数。
@@ -1746,6 +1746,21 @@ console.log('\n【38】ベータ・アルファ（Beta.js）');
   eq(M.sqLabelForWeek_(d(2026, 12, 18), open), '', 'SQの翌週は空');
   eq(M.sqLabelForWeek_(d(2026, 5, 8), x => x.getDate() !== 8), 'ミニSQ 5/7', '前倒しでも、その週の行に出る');
   eq(M.sqLabelForWeek_(d(2026, 3, 13), open), 'メジャーSQ 3/13', '3月はメジャー');
+  eq(M.sqLabelForWeek_(d(2026, 3, 19), open, d(2026, 3, 13)), '', '前の申込日(3/13)以前のSQは数えない（3/19の行に重複して出ない）');
+  eq(M.sqLabelForWeek_(d(2026, 3, 13), open, d(2026, 3, 6)), 'メジャーSQ 3/13', '前の申込日の翌日〜当日にSQがあれば出る');
+  eq(M.sqLabelForWeek_(d(2026, 5, 15), open, d(2026, 5, 1)), 'ミニSQ 5/8', '間の週のデータが欠けていても、SQは次の行に出る');
+}
+
+// 【41】2市場信用倍率の過去分の取り込み計画
+{
+  const hist = [['2025/12/26', 500, 3000], ['2026/01/09', 800, 4800], ['2026/01/16', 830, 4900], ['2026/01/23', 0, 5000], ['2026/02/06', 900, 4500]];
+  const r = M.planJpx2MarketBackfill_(hist, { '2026/1/16': true }, '2026/01/01');
+  eq(r.length, 2, 'from より前・シートにある週・売残0の週は入れない');
+  eq(r.map(x => x[0].getMonth() + 1 + '/' + x[0].getDate()), ['1/9', '2/6'], '古い順');
+  eq(r[0].slice(1), [800, 4800, 6], '売・買・信用倍率（小数2桁）');
+  eq(r[1][3], 5, '4500/900=5');
+  eq(M.planJpx2MarketBackfill_(hist, {}, '2099/01/01'), [], '該当なしは空配列');
+  eq(M.planJpx2MarketBackfill_(null, null, '2026/01/01'), [], 'null でも空配列');
 }
 
 console.log('\n' + '─'.repeat(62));

@@ -356,3 +356,20 @@ function claspJpxHistRows(url, sellCol, buyCol) {
     return JSON.stringify(v.filter(r => /^20\d\d[\/-]\d{1,2}[\/-]\d{1,2}$/.test(String(r[0]).trim()) && isFinite(n(r[sellCol])) && isFinite(n(r[buyCol]))).map(r => [String(r[0]).trim(), n(r[sellCol]), n(r[buyCol])]));
   } finally { if (id) { try { Drive.Files.remove(id); } catch (e) { /* 掃除失敗は無視 */ } } }
 }
+
+// 一度きり: 過去推移表（mtsk.xls 等）から、2市場信用倍率シートに無い週を from 以降ぶん足す。dry=true なら書かずに件数と先頭・末尾だけ返す。
+// 例: clasp --user runner run claspJpx2MBackfill --params '["<mtsk.xls のURL>","2026/01/01",true]'
+function claspJpx2MBackfill(url, from, dry) {
+  const sh = ensureJpx2MarketSheet_();
+  const have = {};
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().forEach(r => { if (r[0] instanceof Date) have[r[0].getFullYear() + '/' + (r[0].getMonth() + 1) + '/' + r[0].getDate()] = true; });
+  const rows = planJpx2MarketBackfill_(JSON.parse(claspJpxHistRows(url, 10, 12)), have, from);
+  if (dry || !rows.length) return { dry: !!dry, add: rows.length, first: rows[0] && rows[0].slice(0, 4), last: rows.length && rows[rows.length - 1].slice(0, 4) };
+  ensureSheetSize_(sh, sh.getLastRow() + rows.length, 7);
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, 4).setValues(rows);   // 末尾へ足し、並び・書式は formatJpx2MarketSheet_ が新しい順に整える
+  const pl = fillJpx2MarketPl_();
+  formatJpx2MarketSheet_(sh);
+  const sq = fillJpx2MarketSq_(sh);
+  writeBriefingMargin_(sh);
+  return { added: rows.length, plFilled: pl.filled, sqWeeks: sq, total: sh.getLastRow() - 1 };
+}
