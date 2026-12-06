@@ -280,6 +280,14 @@ function claspJpxFetchTry() {
 
 // 診断用: JPX直取得→履歴シート追記を1回実行して、最新週の値を返す。
 function claspJpxSync() { return syncJpxMarginHistory_(); }
+// 2市場信用倍率を MarketBriefing の「日本株_2市場信用倍率」へ書く（メールは送らない）。
+function claspBriefingMargin() {
+  const sh = ensureJpx2MarketSheet_();   // G列（SQ）の見出しが無ければ足す
+  const sq = fillJpx2MarketSq_(sh);
+  formatJpx2MarketSheet_(sh);
+  writeBriefingMargin_(sh);
+  return { rows: sh.getLastRow() - 1, sqWeeks: sq };
+}
 function claspJpx1570Fill() { ensureJpx2MarketSheet_(); var r = fillJpx2Market1570_(); formatJpx2MarketSheet_(SpreadsheetApp.getActive().getSheetByName(JPX_MARGIN.SHEET2)); return r; }   // 診断: 1570列を埋めて書式を当てる（メールは送らない）
 
 // 診断用（読み取り専用）: 2市場信用倍率シートの全行と、相場マクロの売残欄を返す。
@@ -315,4 +323,21 @@ function claspJqProbe() {
       return { p, q: JSON.stringify(q), n: rows.length, min: ds[0], max: ds[ds.length - 1], keys: rows[0] ? Object.keys(rows[0]).join(',') : '' };
     } catch (e) { return { p, q: JSON.stringify(q), err: String(e.message).slice(0, 120) }; }
   });
+}
+
+// 診断用（読み取り専用）: JPXの過去推移表（xls/xlsx）をDrive変換で読み、各シートの先頭と末尾の行を返す。一時ファイルは必ず消す。
+function claspJpxHist(url) {
+  const res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: { 'User-Agent': 'Mozilla/5.0' } });   // 共通外:診断用の一回きりの取得（リトライ不要）
+  if (res.getResponseCode() !== 200) throw new Error('HTTP ' + res.getResponseCode());
+  const blob = res.getBlob().setName('__tmp_jpx_hist');
+  let id = null;
+  try {
+    id = Drive.Files.create({ name: '__tmp_jpx_hist', mimeType: 'application/vnd.google-apps.spreadsheet' }, blob, { supportsAllDrives: true }).id;
+    return JSON.stringify(SpreadsheetApp.openById(id).getSheets().map(sh => {
+      const v = sh.getDataRange().getDisplayValues();
+      const pick = r => r.map((c, i) => c === '' ? null : i + ':' + String(c).replace(/\s+/g, ' ').slice(0, 24)).filter(x => x);
+      const j = v.findIndex(r => /^2026[\/-]0?1[\/-]/.test(String(r[0])) || /^2026/.test(String(r[0])));
+      return { sheet: sh.getName(), rows: v.length, head: v.slice(0, 12).map(pick), first2026: j, around: j < 0 ? [] : v.slice(Math.max(j - 1, 0), j + 3).map(pick), tail: v.slice(-4).map(pick) };
+    }));
+  } finally { if (id) { try { Drive.Files.remove(id); } catch (e) { /* 掃除失敗は無視 */ } } }
 }

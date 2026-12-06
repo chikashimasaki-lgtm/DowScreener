@@ -8,7 +8,7 @@ const JPX_MARGIN = {
   STALE_DAYS: 14,     // 申込み日からこの日数を超えたら「古い」と警告
   TAB_COLOR: '#795548',
   SHEET2: '2市場信用倍率',
-  HEADER2: ['日付', '売り残(百万円)', '買い残(百万円)', '信用倍率', '信用評価損益率', '1570信用倍率'],
+  HEADER2: ['日付', '売り残(百万円)', '買い残(百万円)', '信用倍率', '信用評価損益率', '1570信用倍率', 'SQ'],
   TW_URL: 'https://www.traders.co.jp/margin_derivatives/margin_transition',  // 信用評価損益率の取得元（JPXには無い）
   RED_SELL_MAX: 800000,   // 売り残がこの値(百万円＝8000億円)以下なら赤字
 };
@@ -116,14 +116,15 @@ function formatJpx2MarketSheet_(sh) {
   const n = sh.getLastRow();
   if (n < 2) return;
   const r = n - 1;
-  sh.getRange(2, 1, r, 6).sort({ column: 1, ascending: false });   // 範囲指定の sort（固定行に頼らない）
-  if (typeof styleSheet_ === 'function') styleSheet_(sh, 6, '#37474F', '#FDF3D8');
-  const body = sh.getRange(2, 1, r, 6);
+  sh.getRange(2, 1, r, 7).sort({ column: 1, ascending: false });   // 範囲指定の sort（固定行に頼らない）
+  if (typeof styleSheet_ === 'function') styleSheet_(sh, 7, '#37474F', '#FDF3D8');
+  const body = sh.getRange(2, 1, r, 7);
   body.setHorizontalAlignment('center').setFontWeight('bold').setFontColor('#000000');
   sh.getRange(2, 1, r, 1).setNumberFormat('yyyy/m/d');
   sh.getRange(2, 2, r, 2).setNumberFormat('#,##0');
   sh.getRange(2, 4, r, 2).setNumberFormat('0.00');
   sh.getRange(2, 4, r, 1).setFontColor('#7030A0');
+  sh.getRange(2, 7, r, 1).setNumberFormat('@').setFontColor('#B71C1C');   // SQ週（文字）
   sh.getRange(2, 6, r, 1).setNumberFormat('0.00').setFontColor('#7030A0');   // 1570信用倍率（信用倍率と同じ紫）
   const rules = [
     SpreadsheetApp.newConditionalFormatRule()
@@ -154,7 +155,7 @@ function syncJpx2MarketSheet_() {
     const r = readJpxMtcurrentXlsx_(JPX_MARGIN.BASE + l.href);
     if (!r || !isFinite(r.sell2M)) throw new Error('二市場の値を読めません: ' + l.ymd);
     const d = new Date(Number(l.ymd.slice(0, 4)), Number(l.ymd.slice(4, 6)) - 1, Number(l.ymd.slice(6, 8)));
-    if (sh.getLastRow() < 2) { if (typeof ensureSheetSize_ === 'function') ensureSheetSize_(sh, 2, 6); }
+    if (sh.getLastRow() < 2) { if (typeof ensureSheetSize_ === 'function') ensureSheetSize_(sh, 2, 7); }
     else sh.insertRowBefore(2);                       // 新しい週を一番上へ（新しい順）
     sh.getRange(2, 1, 1, 5).setValues([[d, r.sell2M, r.buy2M, r.ratio2M, '']]);
     have[key] = true; added++;
@@ -173,6 +174,8 @@ function jpxWeeklyJob() {
   const sh = SpreadsheetApp.getActive().getSheetByName(JPX_MARGIN.SHEET2);
   if (!sh || sh.getLastRow() < 2) return 0;
   formatJpx2MarketSheet_(sh);                       // 表示ルールを毎回当て直す（並び・書式・条件付き書式）
+  try { fillJpx2MarketSq_(sh); } catch (e) { Logger.log('SQ表示の書き込みに失敗（2市場信用倍率の本体は正常）: ' + e.message); }
+  try { writeBriefingMargin_(sh); } catch (e) { Logger.log('MarketBriefingへの信用倍率の書き込みに失敗（2市場信用倍率シートは正常）: ' + e.message); }
   const last = sh.getRange(2, 1, 1, 6).getValues()[0];   // 新しい順なので2行目が最新週
   const key = Utilities.formatDate(new Date(last[0]), 'Asia/Tokyo', 'yyyy/MM/dd');
   const props = PropertiesService.getScriptProperties();
@@ -270,4 +273,79 @@ function fillJpx2Market1570_() {
     return { filled: 1, note: '' };
   }
   return { filled: 0, note: '1570信用倍率: Yahooの更新日 ' + f.date + ' に当たる週がシートに無く未入力' };
+}
+
+// ---------------------------------------------------------------------------
+//  MarketBriefingへの連動（2市場信用倍率）。専用シートは本スクリプトだけが書く（MarketBriefing 側は触らない）。
+//  元は「2市場信用倍率」シート。新しい順に直近 BRIEFING_MARGIN_WEEKS_ 週ぶんを写す（単位・列は元のまま）。
+// ---------------------------------------------------------------------------
+const BRIEFING_MARGIN_SHEET_ = '日本株_2市場信用倍率';
+const BRIEFING_MARGIN_WEEKS_ = 12;
+
+// 元シートの本体行（見出しを除く・新しい順）から、MarketBriefing に出す行を作る（純関数）。日付の無い行は除く。
+function briefingMarginRows_(values, n) {
+  return (values || []).filter(r => r && r[0] !== '' && r[0] != null).slice(0, n || BRIEFING_MARGIN_WEEKS_).map(r => r.slice(0, 7));
+}
+
+function writeBriefingMargin_(src) {
+  const id = briefingSpreadsheetId_();
+  if (!id || !src || src.getLastRow() < 2) return;
+  const rows = briefingMarginRows_(src.getRange(2, 1, src.getLastRow() - 1, 7).getValues());
+  if (!rows.length) return;
+  const ss = SpreadsheetApp.openById(id);
+  let sh = ss.getSheetByName(BRIEFING_MARGIN_SHEET_);
+  const isNewSheet = !sh;
+  if (!sh) sh = ss.insertSheet(BRIEFING_MARGIN_SHEET_);
+  sh.clear();
+  sh.clearConditionalFormatRules();
+  const H = JPX_MARGIN.HEADER2;
+  ensureSheetSize_(sh, 3 + rows.length + 1, H.length);   // 新規作成時に空白を削るので、書く前に行・列を確保
+  sh.getRange(1, 1).setValue('更新: ' + Utilities.formatDate(new Date(), 'JST', 'yyyy/MM/dd HH:mm') + ' JST（' + APP_NAME_ + '／JPX週次・二市場合計。新しい順に直近' + rows.length + '週）');
+  sh.getRange(2, 1, 1, H.length).setValues([H]).setFontWeight('bold').setBackground('#37474F').setFontColor('#ffffff');
+  sh.getRange(3, 1, rows.length, H.length).setValues(rows).setHorizontalAlignment('center');
+  sh.getRange(3, 1, rows.length, 1).setNumberFormat('yyyy/m/d');
+  sh.getRange(3, 2, rows.length, 2).setNumberFormat('#,##0');
+  sh.getRange(3, 4, rows.length, 3).setNumberFormat('0.00');
+  sh.setConditionalFormatRules([SpreadsheetApp.newConditionalFormatRule()
+    .whenFormulaSatisfied('=AND(ISNUMBER($B3),$B3<=' + JPX_MARGIN.RED_SELL_MAX + ')')
+    .setFontColor('#FF0000').setRanges([sh.getRange(3, 2, rows.length, 1)]).build()]);
+  sh.getRange(3 + rows.length + 1, 1).setValue('【免責】情報提供目的です。投資助言ではありません。売り残8000億円以下は赤字。');
+  sh.setTabColor(JPX_MARGIN.TAB_COLOR);
+  if (isNewSheet) trimSheet_(sh);   // 新規作成時だけ空白の行・列を削る
+}
+
+// ---------------------------------------------------------------------------
+//  SQ日の表示。申込日（金曜）の週にSQ日がある行へ「メジャーSQ 12/11」「ミニSQ 1/9」と書く（G列）。
+//  SQ日＝毎月第2金曜。3・6・9・12月がメジャー、ほかはミニ。第2金曜が東証の休場日なら前営業日。
+// ---------------------------------------------------------------------------
+// 指定月のSQ日（Date）。isOpen は営業日判定（既定は MarketCalendar の isBusinessDay_）。純関数（営業日判定は引数で受け取る）。
+function sqDayOfMonth_(year, month, isOpen) {
+  const open = isOpen || (typeof isBusinessDay_ === 'function' ? isBusinessDay_ : () => true);
+  const first = new Date(year, month - 1, 1);
+  const toFri = (5 - first.getDay() + 7) % 7;               // 1日から最初の金曜まで
+  let d = new Date(year, month - 1, 1 + toFri + 7);          // 第2金曜
+  for (let i = 0; i < 7 && !open(d); i++) d = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+  return d;
+}
+
+// 申込日 date（Date）の週（月曜〜date）にSQ日があればラベルを返す。無ければ ''。
+function sqLabelForWeek_(date, isOpen) {
+  const end = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 6);
+  const months = [[end.getFullYear(), end.getMonth() + 1], [start.getFullYear(), start.getMonth() + 1]];
+  for (let i = 0; i < months.length; i++) {
+    const sq = sqDayOfMonth_(months[i][0], months[i][1], isOpen);
+    if (sq >= start && sq <= end) return ([3, 6, 9, 12].indexOf(sq.getMonth() + 1) >= 0 ? 'メジャーSQ ' : 'ミニSQ ') + (sq.getMonth() + 1) + '/' + sq.getDate();
+  }
+  return '';
+}
+
+// 2市場信用倍率シートの全行について G列（SQ）を書き直す。日付の読めない行は触らない。
+function fillJpx2MarketSq_(sh) {
+  if (!sh || sh.getLastRow() < 2) return 0;
+  const n = sh.getLastRow() - 1;
+  const dates = sh.getRange(2, 1, n, 1).getValues();
+  const out = dates.map(r => [r[0] instanceof Date ? sqLabelForWeek_(r[0]) : '']);
+  sh.getRange(2, 7, n, 1).setValues(out);
+  return out.filter(r => r[0]).length;
 }
