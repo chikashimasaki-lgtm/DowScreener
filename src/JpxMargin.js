@@ -328,10 +328,11 @@ function sqDayOfMonth_(year, month, isOpen) {
   return d;
 }
 
-// 申込日 date（Date）の週（月曜〜date）にSQ日があればラベルを返す。無ければ ''。
-function sqLabelForWeek_(date, isOpen) {
+// 申込日 date（Date）の週にSQ日があればラベルを返す。無ければ ''。
+// 週の範囲は「前の申込日の翌日〜date」（prev があるとき。休場日で申込日が木曜になる週や、データの欠けた週でも重複・取りこぼしがない）。prev が無ければ date の6日前から。
+function sqLabelForWeek_(date, isOpen, prev) {
   const end = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 6);
+  const start = (prev instanceof Date) ? new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() + 1) : new Date(end.getFullYear(), end.getMonth(), end.getDate() - 6);
   const months = [[end.getFullYear(), end.getMonth() + 1], [start.getFullYear(), start.getMonth() + 1]];
   for (let i = 0; i < months.length; i++) {
     const sq = sqDayOfMonth_(months[i][0], months[i][1], isOpen);
@@ -345,7 +346,25 @@ function fillJpx2MarketSq_(sh) {
   if (!sh || sh.getLastRow() < 2) return 0;
   const n = sh.getLastRow() - 1;
   const dates = sh.getRange(2, 1, n, 1).getValues();
-  const out = dates.map(r => [r[0] instanceof Date ? sqLabelForWeek_(r[0]) : '']);
+  // 新しい順なので、1つ下の行が「前の申込日」
+  const out = dates.map((r, i) => [r[0] instanceof Date ? sqLabelForWeek_(r[0], undefined, i + 1 < dates.length ? dates[i + 1][0] : undefined) : '']);
   sh.getRange(2, 7, n, 1).setValues(out);
   return out.filter(r => r[0]).length;
+}
+
+// ---------------------------------------------------------------------------
+//  過去分の取り込み（一度きり）。JPX「信用取引現在高 過去推移表」（margin/05.html の mtsk.xls／mtcurrent_hist.xlsx）から、
+//  2市場信用倍率シートに無い週だけを足す。既存の行は触らない。
+// ---------------------------------------------------------------------------
+// hist: [[ 'yyyy/MM/dd', 売残(百万円), 買残(百万円) ], …]、haveKeys: シートにある日付 'yyyy/M/d' の集合、from: 'yyyy/MM/dd'。
+// シートに無く from 以降の週を、古い順の行 [Date, 売, 買, 信用倍率(小数2桁)] で返す（純関数）。
+function planJpx2MarketBackfill_(hist, haveKeys, from) {
+  const have = haveKeys || {};
+  return (hist || []).filter(h => h[0] >= from && h[1] > 0 && h[2] > 0).filter(h => {
+    const p = h[0].split('/').map(Number);
+    return !have[p[0] + '/' + p[1] + '/' + p[2]];
+  }).sort((a, b) => a[0] < b[0] ? -1 : 1).map(h => {
+    const p = h[0].split('/').map(Number);
+    return [new Date(p[0], p[1] - 1, p[2]), h[1], h[2], Math.round(h[2] / h[1] * 100) / 100];
+  });
 }
